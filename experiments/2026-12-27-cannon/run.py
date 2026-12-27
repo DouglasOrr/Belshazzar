@@ -11,7 +11,7 @@ import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
-import belshazzar
+import belshazzar as B
 
 OUT = Path(__file__).parent / "out"
 BETAS = (1.0, 2.0, 4.0, 8.0, 16.0)
@@ -21,11 +21,11 @@ MAX_SHOTS = max(SHOTS)
 
 def _run(job: tuple) -> list[dict]:
     target, cp, beta = job
-    shots = belshazzar.cannon.greedy(target, MAX_SHOTS, beta=beta)
+    shots = B.cannon.greedy(target, MAX_SHOTS, beta=beta)
     rows = []
     for n in SHOTS:
         prefix = shots[:n]
-        mismatch, tour = belshazzar.cannon.cost(target, prefix)
+        mismatch = B.cannon.pixel_mismatch(target, prefix)
         rows.append(
             {
                 "method": "greedy",
@@ -34,7 +34,6 @@ def _run(job: tuple) -> list[dict]:
                 "beta": beta,
                 "n_shots": len(prefix),
                 "mismatch": float(mismatch),
-                "tour": float(tour),
             }
         )
     return rows
@@ -42,7 +41,7 @@ def _run(job: tuple) -> list[dict]:
 
 def main(workers: int) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    data = belshazzar.data.load_font("handlee-regular")
+    data = B.data.load_font("handlee-regular")
     patches = [(data["patches"][i] > 127).astype("float32") for i in range(len(data["glyphs"]))]
     jobs = [(patches[i], int(cp), beta) for i, cp in enumerate(data["glyphs"]) for beta in BETAS]
     total = len(jobs) * len(SHOTS)

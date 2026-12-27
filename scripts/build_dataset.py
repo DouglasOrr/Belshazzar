@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-import belshazzar
+import belshazzar as B
 
 
 def main() -> None:
@@ -19,9 +19,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    fonts = [tuple(f) for f in args.font] if args.font else belshazzar.data.DEFAULT_FONTS
-    manifest = belshazzar.data.render_dataset(
-        fonts, belshazzar.data.DEFAULT_GLYPHS, args.out, size=args.size
+    fonts = [tuple(f) for f in args.font] if args.font else B.data.DEFAULT_FONTS
+    manifest = B.data.render_dataset(
+        fonts, B.data.DEFAULT_GLYPHS, args.out, size=args.size
     )
     print(f"wrote {len(manifest)} fonts x {manifest[0]['n_glyphs']} glyphs to {args.out}")
     for entry in manifest:
