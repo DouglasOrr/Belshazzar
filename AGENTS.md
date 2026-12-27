@@ -1,10 +1,14 @@
 # AGENTS.md for Belshazzar
 
+- `experiments/` holds dated one-off studies (e.g. `experiments/2026-12-27-cannon/`). Each typically has `run.py` (writes `out/*.jsonl`) and `analysis.ipynb`.
+- Keep `ruff check` clean before handing off. Run it on `src/`, `scripts/` and experiment run scripts.
+
 Preferences:
 
 - Don't git add, commit or push unless asked explicitly to do so.
 - Don't add descriptive top-of-file comments. Just a one-liner explaining what the file _is_.
 - Don't add comments that state what is already obvious from the code. Reserve them for subtleties and helping structure long blocks of code.
 - Prefer a concise local coding style; low-comment; typed functions.
+- Prefer qualified access (`belshazzar.cannon.*`, `belshazzar.data.*`).
 - Avoid default args most of the time, I prefer being explicit.
 - Avoid creating large numbers of files - I prefer fewer decent-sized components with tight interfaces between them.

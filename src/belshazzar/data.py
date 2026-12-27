@@ -1,16 +1,14 @@
 """Download open-licensed Google Fonts and render a (font, glyph) raster dataset."""
 
-from __future__ import annotations
-
 import hashlib
 import io
 import json
 import re
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Sequence
 
 import numpy as np
 from fontTools.ttLib import TTFont
@@ -42,6 +40,8 @@ DEFAULT_FONTS = [
     ("Homemade Apple", "Regular"),
 ]
 DEFAULT_GLYPHS = "".join(chr(c) for c in range(32, 127))
+# repo-root data/ directory, resolved relative to this file.
+DEFAULT_DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 
 
 def _fetch(url: str) -> bytes:
@@ -73,7 +73,7 @@ def download(family: str, weight: str = "Regular") -> bytes:
 
 def _pick_filename(metadata: str, family: str, weight: str) -> str:
     entries = []
-    for block in re.findall(r"fonts \{(.*?)\}", metadata, re.S):
+    for block in re.findall(r"fonts \{(.*?)\}", metadata, re.DOTALL):
         name = re.search(r'name:\s*"([^"]*)"', block)
         w = re.search(r"weight:\s*(\d+)", block)
         file_ = re.search(r'filename:\s*"([^"]*)"', block)
@@ -167,7 +167,7 @@ def _render_font(
         name = cmap.get(ord(ch))
         if name is None:
             continue  # glyph not in font
-        rendered = _render_glyph(font_obj, ch, size, supersample, margin)
+        rendered = _render_glyph(font_obj, ch, size, margin)
         if rendered is None:
             continue  # no ink (e.g. space)
         patch, b = rendered
@@ -217,7 +217,6 @@ def _render_glyph(
     font_obj: ImageFont.ImageFont,
     ch: str,
     size: int,
-    supersample: int,
     margin: float,
 ) -> tuple[np.ndarray, tuple[int, int, int, int]] | None:
     """Return (patch, px_bbox) for `ch`, or None if it has no ink."""
@@ -226,7 +225,7 @@ def _render_glyph(
         return None
     img = Image.new("L", (b[2] - b[0], b[3] - b[1]), 0)
     ImageDraw.Draw(img).text((-b[0], -b[1]), ch, font=font_obj, fill=255)
-    side = int(round(max(img.size) * (1 + 2 * margin)))
+    side = round(max(img.size) * (1 + 2 * margin))
     canvas = Image.new("L", (side, side), 0)
     canvas.paste(img, ((side - img.size[0]) // 2, (side - img.size[1]) // 2))
     patch = np.asarray(canvas.resize((size, size), Image.LANCZOS))
@@ -240,7 +239,7 @@ def _write_manifest(
         "size": size,
         "supersample": supersample,
         "margin": margin,
-        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "fonts": entries,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
@@ -251,18 +250,18 @@ def _font_id(family: str, weight: str) -> str:
     return f"{slug}-{weight.lower()}"
 
 
-def load_manifest(out_dir: str | Path) -> dict:
-    return json.loads((Path(out_dir) / "manifest.json").read_text())
+def load_manifest(data_dir: Path = DEFAULT_DATA_DIR) -> dict:
+    return json.loads((Path(data_dir) / "manifest.json").read_text())
 
 
-def load_font(out_dir: str | Path, font_id: str) -> dict[str, np.ndarray]:
-    with np.load(Path(out_dir) / f"{font_id}.npz") as data:
+def load_font(font_id: str, data_dir: Path = DEFAULT_DATA_DIR) -> dict[str, np.ndarray]:
+    with np.load(Path(data_dir) / f"{font_id}.npz") as data:
         return {k: data[k] for k in data.files}
 
 
-def iter_dataset(out_dir: str | Path):
+def iter_dataset(data_dir: Path = DEFAULT_DATA_DIR):
     """Yield (font_id, char, patch) across all fonts in the manifest."""
-    for entry in load_manifest(out_dir)["fonts"]:
-        data = load_font(out_dir, entry["font_id"])
+    for entry in load_manifest(data_dir)["fonts"]:
+        data = load_font(entry["font_id"], data_dir)
         for i, cp in enumerate(data["glyphs"]):
             yield entry["font_id"], chr(int(cp)), data["patches"][i]

@@ -7,7 +7,7 @@ name = "belshazzar"
 version = "0.1.0"
 description = "A little play-around with handwriting models"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
     "brotli",
     "fonttools>=4.58",
@@ -20,6 +20,9 @@ dependencies = [
     "pillow",
     "scipy",
 ]
+
+[dependency-groups]
+dev = ["nbclient", "nbconvert", "ruff", "seaborn"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/belshazzar"]
