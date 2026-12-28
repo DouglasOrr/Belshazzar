@@ -32,12 +32,17 @@ _WEIGHTS = {
 }
 
 DEFAULT_FONTS = [
+    # Handwriting
     ("Handlee", "Regular"),
     ("Patrick Hand", "Regular"),
-    ("Kalam", "Regular"),
     ("Caveat", "Regular"),
     ("Shadows Into Light", "Regular"),
     ("Homemade Apple", "Regular"),
+    # Heavy
+    ("Permanent Marker", "Regular"),
+    # Basic
+    ("Merriweather", "Regular"),
+    ("Jost", "Regular"),
 ]
 DEFAULT_GLYPHS = "".join(chr(c) for c in range(32, 127))
 # repo-root data/ directory, resolved relative to this file.
