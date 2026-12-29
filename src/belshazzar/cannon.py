@@ -14,30 +14,48 @@ from jax import Array
 
 
 def render(target: Array, shots: Array) -> Array:
-    """Paint the ordered ``shots`` onto ``target`` and return the canvas array.
+    """Paint the ordered ``shots`` onto the canvas and return it.
 
-    ``shots`` is an ``(N, 3)`` array of ``(radius, row, col)``.
+    ``target`` is ``(H, W)`` or ``(B, H, W)`` binary; ``shots`` is ``(N, 3)``
+    (radius, row, col) or ``(B, N, 3)``, matched to target's leading dims. Uses a
+    fixed full-canvas grid (no per-radius ogrid), accumulating the disk union
+    with a scan over shots so memory stays O(B, H, W).
     """
-    C = jnp.zeros_like(target)
-    for shot in shots:
-        r, cy, cx = (int(v) for v in shot)
-        y, x = jnp.ogrid[-r : r + 1, -r : r + 1]
-        m = x * x + y * y <= r * r
-        C = C.at[cy - r : cy + r + 1, cx - r : cx + r + 1].set(
-            jnp.maximum(C[cy - r : cy + r + 1, cx - r : cx + r + 1], m)
-        )
-    return C
+    batched = target.ndim == 3
+    if not batched:
+        target, shots = target[None], shots[None]
+    b, h, w = target.shape
+    gy, gx = jnp.mgrid[0:h, 0:w]
+    r, y, x = shots[..., 0], shots[..., 1], shots[..., 2]
+
+    def step(canvas: Array, n: int) -> tuple:
+        d2 = (gx[None] - x[:, n, None, None]) ** 2 + (
+            gy[None] - y[:, n, None, None]
+        ) ** 2
+        mask = d2 <= r[:, n, None, None] ** 2
+        return jnp.maximum(canvas, mask), None
+
+    n_shots = shots.shape[1] if batched else shots.shape[0]
+    canvas, _ = jax.lax.scan(
+        step, jnp.zeros((b, h, w), dtype=bool), jnp.arange(n_shots)
+    )
+    out = canvas.astype(target.dtype)
+    return out[0] if not batched else out
 
 
 def pixel_mismatch(target: Array, shots: Array) -> Array:
     """Fraction of ``target`` pixels not covered exactly by the painted canvas.
 
-    ``shots`` -- an ``(N, 3)`` array of ``(radius, row, col)``; the result is
-    independent of shot order.
+    ``target``/``shots`` may be single or batched; returns a scalar for a single
+    target or a per-sample ``(B,)`` array for a batch.
     """
+    batched = target.ndim == 3
+    if not batched:
+        target, shots = target[None], shots[None]
     C = render(target, shots)
-    n = target.shape[0]
-    return jnp.abs(C - target).sum() / (n * n)
+    n = target.shape[-1]
+    scores = jnp.abs(C - target).sum(axis=(1, 2)) / (n * n)
+    return scores if batched else scores[0]
 
 
 def tour_length(shots: np.ndarray) -> float:

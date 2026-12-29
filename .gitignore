@@ -1,5 +1,7 @@
 .local
 __pycache__
 .venv
+.venv-*
 
 /data
+/experiments/**/requirements.txt

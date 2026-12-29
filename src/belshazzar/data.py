@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -255,16 +256,25 @@ def _font_id(family: str, weight: str) -> str:
     return f"{slug}-{weight.lower()}"
 
 
-def load_manifest(data_dir: Path = DEFAULT_DATA_DIR) -> dict:
-    return json.loads((Path(data_dir) / "manifest.json").read_text())
+def _resolve_data_dir(data_dir: Path | None = None) -> Path:
+    """Precedence: explicit `data_dir`, then $BELSHAZZAR_DATA, then repo-relative default."""
+    if data_dir is not None:
+        return Path(data_dir)
+    if env := os.environ.get("BELSHAZZAR_DATA"):
+        return Path(env)
+    return DEFAULT_DATA_DIR
 
 
-def load_font(font_id: str, data_dir: Path = DEFAULT_DATA_DIR) -> dict[str, np.ndarray]:
-    with np.load(Path(data_dir) / f"{font_id}.npz") as data:
+def load_manifest(data_dir: Path | None = None) -> dict:
+    return json.loads((_resolve_data_dir(data_dir) / "manifest.json").read_text())
+
+
+def load_font(font_id: str, data_dir: Path | None = None) -> dict[str, np.ndarray]:
+    with np.load(_resolve_data_dir(data_dir) / f"{font_id}.npz") as data:
         return {k: data[k] for k in data.files}
 
 
-def iter_dataset(data_dir: Path = DEFAULT_DATA_DIR):
+def iter_dataset(data_dir: Path | None = None):
     """Yield (font_id, char, patch) across all fonts in the manifest."""
     for entry in load_manifest(data_dir)["fonts"]:
         data = load_font(entry["font_id"], data_dir)

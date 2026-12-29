@@ -2,6 +2,9 @@
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.wheel]
+packages = ["src/belshazzar"]
+
 [project]
 name = "belshazzar"
 version = "0.1.0"
@@ -9,21 +12,25 @@ description = "A little play-around with handwriting models"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "brotli",
-    "fonttools>=4.58",
-    "ipykernel>=7.4.0",
-    "ipython>=9.19.1",
+    "fonttools",
     "jax",
-    "matplotlib",
     "numpy",
-    "optax>=0.2.9",
-    "pandas",
+    "optax",
     "pillow",
-    "scipy",
 ]
 
-[dependency-groups]
-dev = ["nbclient", "nbconvert", "ruff", "seaborn"]
+[project.optional-dependencies]
+cuda = ["jax[cuda12]"]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/belshazzar"]
+[dependency-groups]
+dev = [
+    "ipykernel",
+    "ipython",
+    "matplotlib",
+    "pandas",
+    "nbclient",
+    "nbconvert",
+    "ruff",
+    "scipy",
+    "seaborn",
+]

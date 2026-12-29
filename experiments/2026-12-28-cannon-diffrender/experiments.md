@@ -21,13 +21,27 @@ Setup parameters / tweaks to evaluate:
 ## Proposed approach:
 
 - Evaluate on 3 fonts: {Handlee, Permanent Marker, Merriweather}, all dataset glyphs.
-- Always sweep shots: {32, 64, 128}.
-- Always sweep LR, powers of two around an initial guess {Adam:2**-1, SGD: 2**-3, SGDM: 2\*\*-3 \* (1-momentum)}.
+- Always sweep shots: {32, 128}.
+- Always sweep LR, powers of 4 around an initial guess {Adam:2**-2, SGD: 2**-4, SGDM: 2\*\*-4 \* (1-momentum)}.
 - Derive an initialisation seed from: (experiment base seed, number of shots, font name, character).
 - Experiment rounds (manual gate to confirm chosen settings for the next phase):
-  - 0. assume {Optimiser=Adam, Adam beta1=beta2=0.75, Steps=64, Tau=0.5, Initialisation=structured, Param quantisation=final}
+  - 0. assume {Optimiser=Adam, Adam beta1=beta2=0.75, LR schedule=linear, Steps=64, Tau=0.5, Initialisation=structured}
   - 1. sweep {Loss, Param quantisation}
   - 2. sweep {Optimiser, Momentum, LR schedule, Steps}
   - 3. sweep {Tau, Tau decay}
   - 4. sweep {Initialisation}
 - Each experiment round has a run script, generating a single compact jsonl, recording sweep parameters and hard mismatch per-glyph. Analysis is unified.
+
+## Outcomes log
+
+**Round 1**
+
+- Update LR ranges: sweep LR, powers of 4 around an initial guess {Adam:2**-2, SGD: 2**-4, SGDM: 2\*\*-4 \* (1-momentum)}.
+- Update shots: {32, 128} (previously: {32, 64, 128}).
+- Set Loss = L2.
+- Set Param quantisation = final.
+
+**Round 0**
+
+- Shots: {32, 64, 128}.
+- Sweep LR, powers of 2 around an initial guess {Adam:2**-1, SGD: 2**-3, SGDM: 2\*\*-3 \* (1-momentum)}.
