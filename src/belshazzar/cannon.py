@@ -21,6 +21,7 @@ def render(target: Array, shots: Array) -> Array:
     fixed full-canvas grid (no per-radius ogrid), accumulating the disk union
     with a scan over shots so memory stays O(B, H, W).
     """
+    target, shots = jnp.asarray(target), jnp.asarray(shots)
     batched = target.ndim == 3
     if not batched:
         target, shots = target[None], shots[None]
@@ -49,6 +50,7 @@ def pixel_mismatch(target: Array, shots: Array) -> Array:
     ``target``/``shots`` may be single or batched; returns a scalar for a single
     target or a per-sample ``(B,)`` array for a batch.
     """
+    target, shots = jnp.asarray(target), jnp.asarray(shots)
     batched = target.ndim == 3
     if not batched:
         target, shots = target[None], shots[None]

@@ -15,7 +15,7 @@ OUT = Path(__file__).parent / "out"
 FONTS = ("handlee-regular", "permanentmarker-regular", "merriweather-regular")
 SHOTS = (32, 64, 128)
 MAX_SHOTS = max(SHOTS)
-BETAS = (1.0, 2.0, 4.0, 8.0, 16.0)
+BETAS = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
 
 
 def _run(job: tuple) -> dict:
