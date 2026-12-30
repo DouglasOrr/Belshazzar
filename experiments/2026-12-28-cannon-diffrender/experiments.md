@@ -12,7 +12,7 @@ Setup parameters / tweaks to evaluate:
 - Loss: {L1, L2}
 - Optimiser: {SGD, SGD-M, Adam}
   - Momentum (SGD-M momentum / Adam beta1=beta2): {0.5, 0.75, 0.875}
-- Steps: {16, 32, 64, 128}
+- Steps: {32, 64, 128, 256}
 - Tau: {0.125, 0.25, 0.5, 1, 2}
 - Tau decay: {none, linear-to-{1/2, 1/4, 1/8}}
 - Initialisation: {random, structured-random}
@@ -33,6 +33,12 @@ Setup parameters / tweaks to evaluate:
 - Each experiment round has a run script, generating a single compact jsonl, recording sweep parameters and hard mismatch per-glyph. Analysis is unified.
 
 ## Outcomes log
+
+**Round 2**
+
+- Adam with beta=0.75, linear LR decay performs well for shots=32.
+- Shots=128 underperforms relative to baseline.
+- We need to abort the process and fix the high-shots issue (perhaps address Tau first, then return to optimisation). Manual exploration, then redesign a sweep based on what we've learnt so far.
 
 **Round 1**
 
