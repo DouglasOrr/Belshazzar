@@ -1,7 +1,7 @@
 """Round 2 sweep: {Optimiser, Momentum, LR schedule, Steps} at round-1 settings.
 
-Fixed from round 1: Loss=l2, Quantise=final, Tau=0.5, Init=structured, shots
-{32, 128}. LR is powers of 4 around per-optimiser anchors (Adam 2**-2, SGD
+Fixed from round 1: Loss=l2, Quantise=final, Tau=0.5, Init=structured, Blend=prod,
+shots {32, 128}. LR is powers of 4 around per-optimiser anchors (Adam 2**-2, SGD
 2**-4, SGDM 2**-4 * (1-momentum)); SGD has no momentum axis. Writes one row per
 config with hard pixel mismatch as a {char: score} dict to out/round2.jsonl.
 """
@@ -25,6 +25,7 @@ LOSS = "l2"
 TAU = 0.5
 INIT = "structured"
 QUANTISE = "final"
+BLEND = "prod"
 BASE_SEED = 0
 ANCHOR = {"adam": 2.0**-2, "sgd": 2.0**-4}
 
@@ -68,6 +69,7 @@ def _run_font(font: str):
                 momentum=momentum or 0.0,
                 lr_schedule=schedule,
                 quantise=QUANTISE,
+                blend=BLEND,
                 seed=seeds,
             )
             scores = B.cannon.pixel_mismatch(targets, shots)
@@ -84,6 +86,7 @@ def _run_font(font: str):
                 "tau": TAU,
                 "init": INIT,
                 "quantise": QUANTISE,
+                "blend": BLEND,
                 "mismatch": mismatch,
             }
 

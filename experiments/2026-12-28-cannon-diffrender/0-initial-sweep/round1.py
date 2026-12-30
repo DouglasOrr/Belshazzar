@@ -1,9 +1,10 @@
 """Round 1 sweep: {Loss, Param quantisation} at fixed round-0 settings.
 
 Fixed from round 0: Optimiser=Adam, momentum=0.75, Steps=64, Tau=0.5,
-Init=structured, lr_schedule=linear. Always-on axes: shots {32, 64, 128} and
-LR powers of two around the Adam anchor 2**-1. Writes one row per config with
-hard pixel mismatch as a {char: score} dict to out/round1.jsonl.
+Init=structured, lr_schedule=linear, Blend=prod. Always-on axes: shots
+{32, 64, 128} and LR powers of two around the Adam anchor 2**-1. Writes one
+row per config with hard pixel mismatch as a {char: score} dict to
+out/round1.jsonl.
 """
 
 import hashlib
@@ -20,6 +21,7 @@ LOSSES = ("l1", "l2")
 QUANTISE = ("final", "each")
 SHOTS = (32, 64, 128)
 LRS = tuple(2.0**p for p in (-2, -1, 0))  # around Adam anchor 2**-1
+BLEND = "prod"
 OPTIMISER = "adam"
 MOMENTUM = 0.75
 STEPS = 64
@@ -55,6 +57,7 @@ def _run_font(font: str):
                         momentum=MOMENTUM,
                         lr_schedule=LR_SCHEDULE,
                         quantise=quantise,
+                        blend=BLEND,
                         seed=seeds,
                     )
                     scores = B.cannon.pixel_mismatch(targets, shots)
@@ -65,6 +68,7 @@ def _run_font(font: str):
                         "font": font,
                         "loss": loss,
                         "quantise": quantise,
+                        "blend": BLEND,
                         "n_shots": n_shots,
                         "lr": lr,
                         "optimiser": OPTIMISER,

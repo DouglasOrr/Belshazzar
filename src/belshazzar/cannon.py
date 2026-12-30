@@ -212,20 +212,32 @@ class DiffR:
     """Differentiable-rendering shot solver: optimise (r, y, x) disks per target."""
 
     @staticmethod
-    def _soft_render(params: Array, target: Array, tau: float) -> Array:
-        """Soft-union canvas for batched (B, N, 3) (r, y, x) shots / (B, H, W) targets."""
+    def _soft_render(
+        params: Array, target: Array, tau: float, blend: Literal["prod", "max"]
+    ) -> Array:
+        """Soft-union canvas for batched (B, N, 3) (r, y, x) shots / (B, H, W) targets.
+
+        ``blend`` is 'prod' (probabilistic OR over shots) or 'max' (winner-take-all,
+        the smooth analog of the hard union in :func:`render`).
+        """
         gy, gx = jnp.mgrid[0 : target.shape[1], 0 : target.shape[2]]
         r, y, x = params[..., 0], params[..., 1], params[..., 2]
         d2 = (gx[None] - x[..., None, None]) ** 2 + (gy[None] - y[..., None, None]) ** 2
         cov = jax.nn.sigmoid((r[..., None, None] - jnp.sqrt(d2 + 1e-8)) / tau)
+        if blend == "max":
+            return jnp.max(cov, axis=-3)
         return 1.0 - jnp.prod(1.0 - cov, axis=-3)
 
     @staticmethod
     def _soft_loss(
-        params: Array, target: Array, tau: float, loss: Literal["l1", "l2"] = "l1"
+        params: Array,
+        target: Array,
+        tau: float,
+        loss: Literal["l1", "l2"] = "l1",
+        blend: Literal["prod", "max"] = "max",
     ) -> Array:
         """Soft loss over the batch: L1 or L2 on (canvas - target)."""
-        diff = DiffR._soft_render(params, target, tau) - target
+        diff = DiffR._soft_render(params, target, tau, blend) - target
         if loss == "l1":
             return jnp.abs(diff).sum()
         if loss == "l2":
@@ -316,7 +328,9 @@ class DiffR:
         raise ValueError(f"unknown optimiser {name!r}")
 
     @staticmethod
-    @jax.jit(static_argnames=("optimiser", "lr_schedule", "steps", "quantise", "loss"))
+    @jax.jit(
+        static_argnames=("optimiser", "lr_schedule", "steps", "quantise", "loss", "blend")
+    )
     def _step(
         params: Array,
         target: Array,
@@ -330,11 +344,12 @@ class DiffR:
         steps: int,
         quantise: Literal["final", "each"],
         loss: Literal["l1", "l2"],
+        blend: Literal["prod", "max"],
     ) -> tuple:
         """One optimiser step: quantise (optional) -> soft loss -> optax update.
 
-        Trace-changing knobs (optimiser, lr_schedule, steps, quantise, loss) are
-        static args; lr, momentum and tau are traced, so sweeps over the numeric
+        Trace-changing knobs (optimiser, lr_schedule, steps, quantise, loss, blend)
+        are static args; lr, momentum and tau are traced, so sweeps over the numeric
         axes reuse a single compilation per shape.
         """
         opt = DiffR._make_optimiser(optimiser, lr, steps, momentum, lr_schedule)
@@ -342,7 +357,7 @@ class DiffR:
         def loss_fn(p: Array) -> Array:
             if quantise == "each":
                 p = DiffR._quantise_ste(p, target)
-            return DiffR._soft_loss(p, target, tau, loss)
+            return DiffR._soft_loss(p, target, tau, loss, blend)
 
         _, grad = jax.value_and_grad(loss_fn)(params)
         updates, state = opt.update(grad, state, params)
@@ -364,6 +379,7 @@ def diffr(
     lr_schedule: Literal["constant", "linear"] = "linear",
     tau_decay: float = 1.0,
     quantise: Literal["final", "each"] = "final",
+    blend: Literal["prod", "max"] = "max",
     seed: int | Array = 0,
 ) -> Array:
     """Optimise a target or batch of targets into integer shots via diff rendering.
@@ -376,8 +392,10 @@ def diffr(
     over training). ``momentum`` is the EMA coefficient for both SGD-M and Adam.
     ``quantise`` is 'final' (round after training) or 'each' (round every update
     via a straight-through estimator, so the optimiser moves over integer
-    params). ``seed`` is a base int (shared across the batch) or a (B,) int
-    array for per-sample inits.
+    params). ``blend`` is 'prod' (probabilistic OR over shots) or 'max'
+    (winner-take-all, the smooth analog of the hard union; 'prod' accumulates
+    sigmoid tails, so it under-paints at many shots). ``seed`` is a base int
+    (shared across the batch) or a (B,) int array for per-sample inits.
     """
     batched = target.ndim == 3
     if not batched:
@@ -404,6 +422,7 @@ def diffr(
             steps=steps,
             quantise=quantise,
             loss=loss,
+            blend=blend,
         )
     shots = DiffR._quantise(params, target)
     return shots[0] if not batched else shots
