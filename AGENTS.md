@@ -1,7 +1,7 @@
 # AGENTS.md for Belshazzar
 
 - `experiments/` holds dated one-off studies (e.g. `experiments/2026-12-27-cannon/`). Each typically has `run.py` (writes `out/*.jsonl`) and `analysis.ipynb`.
-- Keep `ruff check` clean before handing off. Run it on `src/`, `scripts/` and experiment run scripts.
+- Keep `ruff check` clean before handing off. Run it on `src/`, `scripts/` and experiment run scripts, but do not run it on notebooks unless asked.
 - For GPU offers, see the README.
 
 Preferences:

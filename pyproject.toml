@@ -26,6 +26,7 @@ cuda = ["jax[cuda12]"]
 dev = [
     "ipykernel",
     "ipython",
+    "ipywidgets",
     "matplotlib",
     "pandas",
     "nbclient",
@@ -33,4 +34,5 @@ dev = [
     "ruff",
     "scipy",
     "seaborn",
+    "tqdm",
 ]

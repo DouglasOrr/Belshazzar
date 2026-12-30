@@ -14,7 +14,7 @@ Setup parameters / tweaks to evaluate:
   - Momentum (SGD-M momentum / Adam beta1=beta2): {0.5, 0.75, 0.875}
 - Steps: {32, 64, 128, 256}
 - Tau: {0.125, 0.25, 0.5, 1, 2}
-- Tau decay: {none, linear-to-{1/2, 1/4, 1/8}}
+- Tau decay: {none, exponential-to-{1/2, 1/4, 1/8}}
 - Initialisation: {random, structured-random}
 - Param quantisation: {final, each-step}
 

@@ -35,7 +35,7 @@ def render(target: Array, shots: Array) -> Array:
         mask = d2 <= r[:, n, None, None] ** 2
         return jnp.maximum(canvas, mask), None
 
-    n_shots = shots.shape[1] if batched else shots.shape[0]
+    n_shots = shots.shape[1]
     canvas, _ = jax.lax.scan(
         step, jnp.zeros((b, h, w), dtype=bool), jnp.arange(n_shots)
     )
@@ -362,7 +362,7 @@ def diffr(
     optimiser: Literal["sgd", "sgdm", "adam"] = "adam",
     momentum: float = 0.9,
     lr_schedule: Literal["constant", "linear"] = "linear",
-    tau_final: float | None = None,
+    tau_decay: float = 1.0,
     quantise: Literal["final", "each"] = "final",
     seed: int | Array = 0,
 ) -> Array:
@@ -370,8 +370,9 @@ def diffr(
 
     ``target`` is (H, W) or (B, H, W) binary; returns (N, 3) or (B, N, 3)
     integer (r, y, x) shots respectively. ``loss`` is 'l1' or 'l2';
-    ``tau_final`` linearly anneals tau to that value over training (None keeps
-    tau constant). ``lr_schedule`` is 'constant' or 'linear' (decays lr to zero
+    ``tau_decay`` exponentially anneals tau to ``tau * tau_decay`` over
+    training (1 keeps tau constant). ``lr_schedule`` is 'constant' or 'linear'
+    (decays lr to zero
     over training). ``momentum`` is the EMA coefficient for both SGD-M and Adam.
     ``quantise`` is 'final' (round after training) or 'each' (round every update
     via a straight-through estimator, so the optimiser moves over integer
@@ -388,9 +389,9 @@ def diffr(
     opt = DiffR._make_optimiser(optimiser, lr, steps, momentum, lr_schedule)
     state = opt.init(params)
 
-    tau_final = tau if tau_final is None else tau_final
+    ratio = tau_decay ** (1 / max(steps - 1, 1))
     for i in range(steps):
-        tau_i = tau + (tau_final - tau) * i / max(steps - 1, 1)
+        tau_i = tau * ratio**i
         params, state = DiffR._step(
             params,
             target,
