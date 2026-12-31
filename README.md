@@ -35,7 +35,7 @@ python scripts/build_dataset.py
 Find an offer:
 
 ```sh
-vastai search offers 'reliability>=0.98 duration>=2 inet_down_cost<=0.01 num_gpus=1 gpu_name=RTX_5060'
+vastai search offers 'reliability>=0.98 duration>=2 inet_down_cost<=0.01 num_gpus=1 gpu_frac=1 gpu_name=RTX_5060'
 ```
 
 Check before booking (quote $/hr and country). Then when confirmed, launch:
