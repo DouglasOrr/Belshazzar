@@ -19,7 +19,9 @@ uv run python scripts/build_dataset.py
 ### Dataset generation
 
 ```sh
-python scripts/build_dataset.py
+python scripts/build_dataset.py              # 128px → data/128/
+python scripts/build_dataset.py --size 64     # → data/64/
+python scripts/build_dataset.py --size 32     # → data/32/
 ```
 
 ### GPU (Vast.ai)
@@ -36,7 +38,7 @@ Check before booking (quote $/hr and country). Then when confirmed, launch:
 vastai create instance <offerid> --image python:3.14-slim --disk 32 --ssh --onstart scripts/setup.sh
 ```
 
-Add the instance as `belshazzar-gpu` to `~/.ssh/config`. Then sync the dataset (the `.npz`/`manifest.json` under `data/`) and tell the instance where it lives:
+Add the instance as `belshazzar-gpu` to `~/.ssh/config`. Then sync the dataset (folders with `.npz`/`manifest.json` under `data/<size>`) and tell the instance where it lives:
 
 ```sh
 rsync -av data/ belshazzar-gpu:~/data/

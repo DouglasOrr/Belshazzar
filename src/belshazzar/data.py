@@ -46,7 +46,7 @@ DEFAULT_FONTS = [
     ("Jost", "Regular"),
 ]
 DEFAULT_GLYPHS = "".join(chr(c) for c in range(32, 127))
-# repo-root data/ directory, resolved relative to this file.
+# repo-root data/, one subdir per patch size, resolved relative to this file.
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 
 
@@ -265,18 +265,22 @@ def _resolve_data_dir(data_dir: Path | None = None) -> Path:
     return DEFAULT_DATA_DIR
 
 
-def load_manifest(data_dir: Path | None = None) -> dict:
-    return json.loads((_resolve_data_dir(data_dir) / "manifest.json").read_text())
+def load_manifest(data_dir: Path | None = None, size: int = 128) -> dict:
+    return json.loads(
+        (_resolve_data_dir(data_dir) / str(size) / "manifest.json").read_text()
+    )
 
 
-def load_font(font_id: str, data_dir: Path | None = None) -> dict[str, np.ndarray]:
-    with np.load(_resolve_data_dir(data_dir) / f"{font_id}.npz") as data:
+def load_font(
+    font_id: str, data_dir: Path | None = None, size: int = 128
+) -> dict[str, np.ndarray]:
+    with np.load(_resolve_data_dir(data_dir) / str(size) / f"{font_id}.npz") as data:
         return {k: data[k] for k in data.files}
 
 
-def iter_dataset(data_dir: Path | None = None):
+def iter_dataset(data_dir: Path | None = None, size: int = 128):
     """Yield (font_id, char, patch) across all fonts in the manifest."""
-    for entry in load_manifest(data_dir)["fonts"]:
-        data = load_font(entry["font_id"], data_dir)
+    for entry in load_manifest(data_dir, size)["fonts"]:
+        data = load_font(entry["font_id"], data_dir, size)
         for i, cp in enumerate(data["glyphs"]):
             yield entry["font_id"], chr(int(cp)), data["patches"][i]
