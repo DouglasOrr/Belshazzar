@@ -9,6 +9,7 @@ Preferences:
 - Don't git add, commit or push unless asked explicitly to do so.
 - Don't add descriptive top-of-file comments. Just a one-liner explaining what the file _is_.
 - Don't add comments that state what is already obvious from the code. Reserve them for subtleties and helping structure long blocks of code.
+- Don't run long validations unprompted, during development (e.g. train-to-convergence), when I'm asking for code / prototypes.
 - Prefer a concise local coding style; low-comment; typed functions.
 - Prefer qualified access (`import belshazzar as B`, use `B.data.method()`).
 - Avoid default args most of the time, I prefer being explicit.

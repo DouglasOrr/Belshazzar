@@ -12,6 +12,7 @@ description = "A little play-around with handwriting models"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "equinox>=0.13.8",
     "fonttools",
     "jax",
     "numpy",
