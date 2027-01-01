@@ -60,7 +60,7 @@ uv run --no-project --with-requirements requirements.txt --with './belshazzar-<t
 
 Refresh requirements.txt if the lock file is updated. Refresh the whl if `src/` is updated.
 
-### Remote (GPU) Jupyter notebooks
+### Remote (GPU) Jupyter server
 
 `jupyterlab` is part of the dev group, so it lands in the venv with the other pins. From the host, export the runtime + dev pins and copy the wheel, then build a project venv on the instance:
 
