@@ -28,6 +28,7 @@ dev = [
     "ipykernel",
     "ipython",
     "ipywidgets",
+    "jupyterlab",
     "matplotlib",
     "pandas",
     "nbclient",

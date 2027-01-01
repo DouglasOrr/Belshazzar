@@ -8,23 +8,15 @@ Our preliminary task is to paint a glyph by firing a sequence of circular shots 
 
 ## Development
 
-Two local virtual environments, split by workload:
+Local dev environment, no CUDA: `uv sync --group dev`
 
-- `.venv` — dev tools, no CUDA: `uv sync --group dev`
-- `.venv-cuda` — CUDA (JAX on GPU), no dev tools: `UV_PROJECT_ENVIRONMENT=.venv-cuda uv sync --no-dev --extra cuda`
-
-`uv run` uses `.venv` by default; select the CUDA environment with the `UV_PROJECT_ENVIRONMENT` variable (or `source .venv-cuda/bin/activate`):
+`uv run` uses `.venv` by default:
 
 ```sh
-uv run python scripts/build_dataset.py                                    # dev env
-UV_PROJECT_ENVIRONMENT=.venv-cuda uv run --no-dev --extra cuda python run.py  # cuda env
+uv run python scripts/build_dataset.py
 ```
 
-(The `--no-dev --extra cuda` flags stop `uv run` from re-syncing the dev group into `.venv-cuda`.)
-
 ### Dataset generation
-
-In either environment above, per `pyproject.toml`:
 
 ```sh
 python scripts/build_dataset.py
@@ -41,7 +33,7 @@ vastai search offers 'reliability>=0.98 duration>=2 inet_down_cost<=0.01 num_gpu
 Check before booking (quote $/hr and country). Then when confirmed, launch:
 
 ```sh
-vastai create instance <offerid> --image python:3.14-slim --disk 16 --ssh --onstart scripts/setup.sh
+vastai create instance <offerid> --image python:3.14-slim --disk 32 --ssh --onstart scripts/setup.sh
 ```
 
 Add the instance as `belshazzar-gpu` to `~/.ssh/config`. Then sync the dataset (the `.npz`/`manifest.json` under `data/`) and tell the instance where it lives:
@@ -53,12 +45,11 @@ ssh belshazzar-gpu "echo 'export BELSHAZZAR_DATA=\$HOME/data' >> ~/.bashrc"
 
 ### Launching an experiment
 
-On the host, build the wheel and export dependency version pins from the lock.
+On the host, build the wheel and export cuda dependency pins from the lock.
 
 ```sh
-UV_PROJECT_ENVIRONMENT=.venv-cuda uv sync --frozen --no-dev --extra cuda
 uv build
-uv pip freeze --python .venv-cuda | grep -v '^-e ' > <experiment>/requirements.txt
+uv export --locked --no-emit-project --no-dev --extra cuda -o <experiment>/requirements.txt
 ```
 
 Copy `{requirements.txt, belshazzar-<tag>.whl, run.py}` (and any other experiment-specific files) to the instance, then run with the pinned versions:
@@ -68,3 +59,26 @@ uv run --no-project --with-requirements requirements.txt --with './belshazzar-<t
 ```
 
 Refresh requirements.txt if the lock file is updated. Refresh the whl if `src/` is updated.
+
+### Remote (GPU) Jupyter notebooks
+
+`jupyterlab` is part of the dev group, so it lands in the venv with the other pins. From the host, export the runtime + dev pins and copy the wheel, then build a project venv on the instance:
+
+```sh
+uv export --locked --no-emit-project --group dev --extra cuda -o dist/jupyter-requirements.txt
+rsync -av "dist/jupyter-requirements.txt" "dist/belshazzar-<tag>.whl" belshazzar-gpu:~/
+ssh belshazzar-gpu "uv venv ~/jupyter-venv && uv pip install --python ~/jupyter-venv -r jupyter-requirements.txt belshazzar-<tag>.whl && ~/jupyter-venv/bin/python -m ipykernel install --user --name belshazzar-cuda --display-name 'Python 3.14 (belshazzar-cuda)'"
+```
+
+Then start the server with a token (tmux keeps it alive across disconnects), and tunnel to it from the laptop:
+
+```sh
+# on the box (one-off): generate a token
+~/jupyter-venv/bin/python -c "import secrets; print(secrets.token_urlsafe(24))" > ~/.jupyter_token
+tmux new-session -d -s jupyter "BELSHAZZAR_DATA=\$HOME/data exec ~/jupyter-venv/bin/jupyter-lab --no-browser --allow-root --ServerApp.ip=127.0.0.1 --ServerApp.port=8888 --IdentityProvider.token=\$(cat \$HOME/.jupyter_token) --ServerApp.root_dir=\$HOME"
+
+# on the laptop (leave running)
+ssh -N -L 8888:127.0.0.1:8888 belshazzar-gpu
+```
+
+In VSCode, _Jupyter: Specify local or remote Jupyter server for connections_ → `http://127.0.0.1:8888/?token=<token from ~/.jupyter_token>`, and pick the `belshazzar-cuda` kernel.
