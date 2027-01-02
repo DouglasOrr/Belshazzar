@@ -64,45 +64,51 @@ class ResBlock(eqx.Module):
         return x + self.conv2(jax.nn.relu(self.conv1(jax.nn.relu(x))))
 
 
-def _zero_lin(lin: eqx.nn.Linear) -> eqx.nn.Linear:
-    """Zero the weight (and bias, if present) of ``lin``."""
-    return eqx.tree_at(
-        lambda m: (m.weight, m.bias),
-        lin,
-        (
-            jnp.zeros_like(lin.weight),
-            None if lin.bias is None else jnp.zeros_like(lin.bias),
-        ),
-    )
+def _zero_init(mod: eqx.Module) -> eqx.Module:
+    """Zero the array leaves (weight; bias if present) of a Linear/Embedding."""
+    def where(m: eqx.Module) -> tuple:
+        bias = getattr(m, "bias", None)
+        return (m.weight,) if bias is None else (m.weight, bias)
+
+    return eqx.tree_at(where, mod, tuple(jnp.zeros_like(x) for x in where(mod)))
 
 
 class Model(eqx.Module):
     """CNN policy; grid- and radius-flexible (grid size taken from the state).
 
-    Predicts a flat ``H*W`` joint categorical over (y, x) from the trunk, a
-    radius categorical at the sampled position, and a scalar value baseline.
+    Predicts a flat ``H*W`` joint categorical over (y, x), a radius categorical
+    at the sampled position, and a scalar value baseline.
     """
 
     input_conv: eqx.nn.Conv2d
     trunk: tuple[ResBlock, ...]
+    film: eqx.nn.Embedding
     head_yx: eqx.nn.Linear
     head_r: eqx.nn.Linear
     head_value: eqx.nn.Linear
 
-    def __init__(self, width: int, depth: int, n_radius: int, *, key: Array):
-        k_in, *k_trunk, k_yx, k_rad, k_val = jax.random.split(key, depth + 3)
+    def __init__(
+        self, width: int, depth: int, n_radius: int, n_shots: int, *, key: Array
+    ):
+        k_in, *k_trunk, k_yx, k_rad, k_val, k_film = jax.random.split(key, depth + 4)
         self.input_conv = eqx.nn.Conv2d(1, width, 3, padding=1, key=k_in)
         self.trunk = tuple(ResBlock(width, key=k) for k in k_trunk)
-        self.head_yx = _zero_lin(eqx.nn.Linear(width, 1, use_bias=False, key=k_yx))
-        self.head_r = _zero_lin(eqx.nn.Linear(width, n_radius, key=k_rad))
-        self.head_value = _zero_lin(eqx.nn.Linear(width, 1, key=k_val))
+        self.film = _zero_init(eqx.nn.Embedding(n_shots + 1, 2 * width, key=k_film))
+        self.head_yx = _zero_init(eqx.nn.Linear(width, 1, use_bias=False, key=k_yx))
+        self.head_r = _zero_init(eqx.nn.Linear(width, n_radius, key=k_rad))
+        self.head_value = _zero_init(eqx.nn.Linear(width, 1, key=k_val))
 
-    def embed(self, state: Array) -> Array:
-        """state (H, W) -> features (C, H, W)"""
+    def embed(self, state: Array, remaining: Array) -> Array:
+        """Features for a (H, W) ``state`` given ``remaining`` shots left.
+
+        ``remaining`` counts the next shot too (>= 1). Returns (C, H, W) features
+        conditioned on the count, applied after the trunk.
+        """
         h = jax.nn.relu(self.input_conv(state[None]))
         for block in self.trunk:
             h = block(h)
-        return h
+        g, b = jnp.split(self.film(remaining.astype(jnp.int32)), 2)
+        return (1 + g[:, None, None]) * h + b[:, None, None]
 
     def yx_logits(self, h: Array) -> Array:
         """features (C, H, W) -> logits (H*W,)"""
@@ -155,11 +161,12 @@ def reinforce_step(
     def _rollout(target: Array, key: Array) -> tuple:
         """One item's full ``n_shots`` episode; returns per-step (T,) arrays."""
 
-        def _step(state: Array, key: Array) -> tuple:
+        def _step(carry: tuple, key: Array) -> tuple:
+            state, remaining = carry
             k_yx, k_r = jax.random.split(key)
 
             # Sample a shot
-            h = model.embed(state)
+            h = model.embed(state, remaining)
             yx_logits = model.yx_logits(h)
             yx = jax.random.categorical(k_yx, yx_logits)
             y, x = jnp.divmod(yx, w)
@@ -173,10 +180,10 @@ def reinforce_step(
             yx_ent = cat_entropy(yx_logits)
             r_ent = cat_entropy(r_logits)
             value = model.value(h)
-            return state_next, (reward, logp, yx_ent, r_ent, value)
+            return (state_next, remaining - 1), (reward, logp, yx_ent, r_ent, value)
 
         state = init_state(target)
-        _, traj = jax.lax.scan(_step, state, jax.random.split(key, n_shots))
+        _, traj = jax.lax.scan(_step, (state, n_shots), jax.random.split(key, n_shots))
         return traj
 
     reward, logp, yx_ent, r_ent, value = jax.vmap(_rollout)(
@@ -235,8 +242,9 @@ def train(
     ``entropy_schedule`` is 'constant' (fixed weight) or 'linear_decay' (the
     weight falls linearly to zero at the last step). ``lr_schedule`` is
     'constant' or 'linear_decay' (the learning rate falls linearly from ``lr``
-    to zero over the run). ``progress`` shows a tqdm progress bar. Returns the
-    trained ``Model`` and a per-step ``log`` of dicts (step, loss, reward,
+    to zero over the run). The model conditions on the shots-remaining count
+    (applied after the trunk). ``progress`` shows a tqdm progress bar. Returns
+    the trained ``Model`` and a per-step ``log`` of dicts (step, loss, reward,
     yx_entropy, r_entropy, value_loss) for a sense of progress.
     """
 
@@ -249,7 +257,7 @@ def train(
 
     rng = np.random.default_rng(seed)
     key = jax.random.key(seed)
-    model = Model(width, depth, n_radius, key=jax.random.fold_in(key, 0))
+    model = Model(width, depth, n_radius, n_shots, key=jax.random.fold_in(key, 0))
     rate = (
         optax.linear_schedule(lr, 0.0, steps) if lr_schedule == "linear_decay" else lr
     )
@@ -291,9 +299,9 @@ def train(
 # Greedy (argmax) inference.
 
 
-def greedy_shot(model: Model, state: Array) -> Array:
-    """Best (r, y, x) shot for a (H, W) ``state``."""
-    h = model.embed(state)
+def greedy_shot(model: Model, state: Array, remaining: int) -> Array:
+    """Best (r, y, x) shot for a (H, W) ``state`` with ``remaining`` shots left."""
+    h = model.embed(state, jnp.asarray(remaining))
     y, x = jnp.divmod(jnp.argmax(model.yx_logits(h)), state.shape[-1])
     r = jnp.argmax(model.r_logits(h, y, x))
     return jnp.stack([r, y, x])
@@ -307,13 +315,14 @@ def greedy_rollout(model: Model, targets: Array, n_shots: int) -> tuple[Array, A
     order.
     """
 
-    def _step(state: Array, _) -> tuple:
-        shot = jax.vmap(greedy_shot, in_axes=(None, 0))(model, state)
+    def _step(carry: tuple, _) -> tuple:
+        state, remaining = carry
+        shot = jax.vmap(greedy_shot, in_axes=(None, 0, None))(model, state, remaining)
         state_next = advance_state(state, shot)
-        return state_next, (state_next, shot)
+        return (state_next, remaining - 1), (state_next, shot)
 
     state = init_state(targets)
-    _, (states, shots) = jax.lax.scan(_step, state, xs=None, length=n_shots)
+    _, (states, shots) = jax.lax.scan(_step, (state, n_shots), xs=None, length=n_shots)
     return states.transpose(1, 0, 2, 3), shots.transpose(1, 0, 2)
 
 

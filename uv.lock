@@ -167,6 +167,7 @@ dependencies = [
     { name = "numpy" },
     { name = "optax" },
     { name = "pillow" },
+    { name = "tqdm" },
 ]
 
 [package.optional-dependencies]
@@ -199,6 +200,7 @@ requires-dist = [
     { name = "numpy" },
     { name = "optax" },
     { name = "pillow" },
+    { name = "tqdm" },
 ]
 
 [package.metadata.requires-dev]

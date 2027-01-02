@@ -38,7 +38,7 @@ Check before booking (quote $/hr and country). Then when confirmed, launch:
 vastai create instance <offerid> --image python:3.14-slim --disk 32 --ssh --onstart scripts/setup.sh
 ```
 
-Add the instance as `belshazzar-gpu` to `~/.ssh/config`. Then sync the dataset (folders with `.npz`/`manifest.json` under `data/<size>`) and tell the instance where it lives:
+Add the instance as `belshazzar-gpu` to `~/.ssh/config`, including `SetEnv LANG=C.UTF-8 LC_ALL=C.UTF-8` to avoid the `setlocale: LC_ALL: cannot change locale` warning (the slim image lacks `en_US.UTF-8`). Then sync the dataset (folders with `.npz`/`manifest.json` under `data/<size>`) and tell the instance where it lives:
 
 ```sh
 rsync -av data/ belshazzar-gpu:~/data/
