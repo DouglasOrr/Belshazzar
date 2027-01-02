@@ -60,7 +60,7 @@ Copy `{requirements.txt, belshazzar-<tag>.whl, run.py}` (and any other experimen
 uv run --no-project --with-requirements requirements.txt --with './belshazzar-<tag>.whl[cuda]' python run.py
 ```
 
-Refresh requirements.txt if the lock file is updated. Refresh the whl if `src/` is updated.
+Refresh requirements.txt if the lock file is updated. Refresh the whl if `src/` is updated. Long/background experiments should be run under `tmux`.
 
 ### Remote (GPU) Jupyter server
 

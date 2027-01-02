@@ -1,5 +1,6 @@
 """Cannon functions that fire disks of paint to reproduce a raster target."""
 
+from . import policy
 from .diffr import diffr
 from .discrete import greedy, refine
 from .task import pixel_mismatch, quantise, render, tour_length
@@ -11,6 +12,7 @@ __all__ = [
     "greedy_route",
     "optimise_route",
     "pixel_mismatch",
+    "policy",
     "quantise",
     "refine",
     "render",

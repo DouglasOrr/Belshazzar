@@ -1,0 +1,333 @@
+"""Train a policy to place disks of paint to reproduce a raster target."""
+
+from typing import Literal
+
+import equinox as eqx
+import jax
+import jax.numpy as jnp
+import numpy as np
+import optax
+from jax import Array
+from tqdm.auto import tqdm
+
+# ----------------------------------------------------------------------------
+# State representation (grid-flexible; grid size comes from the target shape)
+
+
+def init_state(target: Array) -> Array:
+    """Ternary start state: -1 blank, +1 needs ink, nothing covered yet."""
+    return jnp.where(target > 0.5, 1.0, -1.0)
+
+
+def advance_state(state: Array, shots: Array) -> Array:
+    """Paint one integer (r, y, x) shot per item; covered pixels freeze at 0.
+
+    ``state`` is (H, W) or (B, H, W) ternary; ``shots`` is (3,) or (B, 3) in
+    cannon ``(radius, row, col)`` order.
+    """
+    h, w = state.shape[-2], state.shape[-1]
+    r, y, x = shots[..., 0], shots[..., 1], shots[..., 2]
+    gy, gx = jnp.mgrid[0:h, 0:w]
+    d2 = (gy - y[..., None, None]) ** 2 + (gx - x[..., None, None]) ** 2
+    disk = d2 <= r[..., None, None] ** 2
+    return jnp.where((state == 0) | disk, 0.0, state)
+
+
+def mismatch(state: Array, target: Array) -> Array:
+    """Fraction of pixels where covered-status disagrees with the target.
+
+    Scalar for a single (H, W) pair, or a per-item (B,) array for a batch.
+    """
+    return jnp.mean((state == 0) != (target > 0.5), axis=(-2, -1))
+
+
+def cat_entropy(logits: Array) -> Array:
+    """Shannon entropy of the categorical ``logits`` over the last axis."""
+    logp = jax.nn.log_softmax(logits, axis=-1)
+    return -jnp.sum(jnp.exp(logp) * logp, axis=-1)
+
+
+# ----------------------------------------------------------------------------
+# Network: CNN trunk over the state, a flat joint xy head, radius and value.
+
+
+class ResBlock(eqx.Module):
+    conv1: eqx.nn.Conv2d
+    conv2: eqx.nn.Conv2d
+
+    def __init__(self, width: int, key: Array):
+        k1, k2 = jax.random.split(key)
+        self.conv1 = eqx.nn.Conv2d(width, width, 3, padding=1, key=k1)
+        self.conv2 = eqx.nn.Conv2d(width, width, 3, padding=1, key=k2)
+
+    def __call__(self, x: Array) -> Array:
+        return x + self.conv2(jax.nn.relu(self.conv1(jax.nn.relu(x))))
+
+
+def _zero_lin(lin: eqx.nn.Linear) -> eqx.nn.Linear:
+    """Zero the weight (and bias, if present) of ``lin``."""
+    return eqx.tree_at(
+        lambda m: (m.weight, m.bias),
+        lin,
+        (
+            jnp.zeros_like(lin.weight),
+            None if lin.bias is None else jnp.zeros_like(lin.bias),
+        ),
+    )
+
+
+class Model(eqx.Module):
+    """CNN policy; grid- and radius-flexible (grid size taken from the state).
+
+    Predicts a flat ``H*W`` joint categorical over (y, x) from the trunk, a
+    radius categorical at the sampled position, and a scalar value baseline.
+    """
+
+    input_conv: eqx.nn.Conv2d
+    trunk: tuple[ResBlock, ...]
+    head_yx: eqx.nn.Linear
+    head_r: eqx.nn.Linear
+    head_value: eqx.nn.Linear
+
+    def __init__(self, width: int, depth: int, n_radius: int, *, key: Array):
+        k_in, *k_trunk, k_yx, k_rad, k_val = jax.random.split(key, depth + 3)
+        self.input_conv = eqx.nn.Conv2d(1, width, 3, padding=1, key=k_in)
+        self.trunk = tuple(ResBlock(width, key=k) for k in k_trunk)
+        self.head_yx = _zero_lin(eqx.nn.Linear(width, 1, use_bias=False, key=k_yx))
+        self.head_r = _zero_lin(eqx.nn.Linear(width, n_radius, key=k_rad))
+        self.head_value = _zero_lin(eqx.nn.Linear(width, 1, key=k_val))
+
+    def embed(self, state: Array) -> Array:
+        """state (H, W) -> features (C, H, W)"""
+        h = jax.nn.relu(self.input_conv(state[None]))
+        for block in self.trunk:
+            h = block(h)
+        return h
+
+    def yx_logits(self, h: Array) -> Array:
+        """features (C, H, W) -> logits (H*W,)"""
+        return self.head_yx(h.reshape(h.shape[0], -1)).squeeze(0)
+
+    def r_logits(self, h: Array, y: Array, x: Array) -> Array:
+        """features (C, H, W), y (), x () -> logits (n_radius,)"""
+        return self.head_r(h[:, y, x])
+
+    def value(self, h: Array) -> Array:
+        """features (C, H, W) -> value ()"""
+        return self.head_value(h.mean(axis=(-1, -2))).squeeze(0)
+
+
+# ----------------------------------------------------------------------------
+# REINFORCE training step: full ``n_shots``-long sequential episode per item.
+
+
+def reinforce_step(
+    model: Model,
+    targets: Array,
+    key: Array,
+    *,
+    n_shots: int,
+    discount: float,
+    entropy_weight: float,
+) -> tuple[Array, tuple[Array, Array, Array, Array, Array, Array]]:
+    """One REINFORCE step over a batch of full ``n_shots`` episodes.
+
+    Each item rolls out ``n_shots`` shots with a shared ``discount``; per-step
+    reward is the mismatch it removes, returns are discounted sums of future
+    rewards, and a learned value head (stop-grad) is the policy baseline. The
+    entropy bonus is normalised per head by its flat entropy: the yx term by
+    ``log(H*W)`` and the radius term by ``log(n_radius)``.
+
+    ``discount=1`` is the idea.md undiscounted-MC case (each shot credits all
+    later improvements); ``discount -> 0`` recovers the myopic per-step reward
+    (though the input states still reflect the accumulated rollout). ``targets``
+    is (B, H, W) binary. Returns (loss, aux) with aux = (reward, yx_entropy,
+    r_entropy, log_prob, value, value_loss); the first five are shaped
+    (B, n_shots), ``value_loss`` is a scalar.
+
+    ``n_shots`` is structural (it fixes the scan length), so when wrapping in
+    ``jax.jit`` it must be a static arg, e.g.
+    ``jax.jit(f, static_argnames=("n_shots",))``.
+    """
+
+    b, h, w = targets.shape
+
+    def _rollout(target: Array, key: Array) -> tuple:
+        """One item's full ``n_shots`` episode; returns per-step (T,) arrays."""
+
+        def _step(state: Array, key: Array) -> tuple:
+            k_yx, k_r = jax.random.split(key)
+
+            # Sample a shot
+            h = model.embed(state)
+            yx_logits = model.yx_logits(h)
+            yx = jax.random.categorical(k_yx, yx_logits)
+            y, x = jnp.divmod(yx, w)
+            r_logits = model.r_logits(h, y, x)
+            r = jax.random.categorical(k_r, r_logits)
+
+            # State update and reward
+            state_next = advance_state(state, jnp.stack([r, y, x]))
+            reward = mismatch(state, target) - mismatch(state_next, target)
+            logp = jax.nn.log_softmax(yx_logits)[yx] + jax.nn.log_softmax(r_logits)[r]
+            yx_ent = cat_entropy(yx_logits)
+            r_ent = cat_entropy(r_logits)
+            value = model.value(h)
+            return state_next, (reward, logp, yx_ent, r_ent, value)
+
+        state = init_state(target)
+        _, traj = jax.lax.scan(_step, state, jax.random.split(key, n_shots))
+        return traj
+
+    reward, logp, yx_ent, r_ent, value = jax.vmap(_rollout)(
+        targets, jax.random.split(key, b)
+    )  # each (B, T=n_shots)
+
+    # Discounted returns G_t = sum_{k>=t} gamma^(k-t) * reward_k, shape (B, T).
+    _, G = jax.lax.scan(
+        lambda acc, r: (discount * acc + r, discount * acc + r),
+        jnp.zeros(b),
+        reward.T,  # (T, B)
+        reverse=True,
+    )
+    G = G.T
+
+    adv = G - jax.lax.stop_gradient(value)
+    value_loss = jnp.mean((value - G) ** 2)
+    n_radius = model.head_r.out_features
+    entropy_term = jnp.mean(yx_ent) / jnp.log(h * w) + jnp.mean(r_ent) / jnp.log(
+        n_radius
+    )
+    loss = (
+        -jnp.mean(adv * logp)
+        + value_loss
+        - entropy_weight * entropy_term
+    )
+    return loss, (reward, yx_ent, r_ent, logp, value, value_loss)
+
+
+# ----------------------------------------------------------------------------
+# Training loop
+
+
+def train(
+    patches: np.ndarray,
+    n_shots: int,
+    *,
+    steps: int,
+    lr: float,
+    width: int = 64,
+    depth: int = 16,
+    n_radius: int = 32,
+    batch: int = 16,
+    discount: float = 1.0,
+    entropy_weight: float = 0.0,
+    entropy_schedule: Literal["constant", "linear_decay"] = "constant",
+    beta1: float = 0.8,
+    beta2: float = 0.9,
+    wd: float = 0.0,
+    lr_schedule: Literal["constant", "linear_decay"] = "constant",
+    seed: int = 0,
+    progress: bool = True,
+) -> tuple[Model, list[dict]]:
+    """Train a policy over ``steps`` minibatch updates sampled from ``patches``.
+
+    ``patches`` is a host (N, H, W) array of 0-255 intensity tiles (e.g.
+    ``B.data.load_font("...")["patches"]``); each batch is a random draw with
+    replacement, binarised at >127. ``n_shots`` is the episode length passed to
+    ``reinforce_step``. ``entropy_weight`` is the entropy bonus at step 0;
+    ``entropy_schedule`` is 'constant' (fixed weight) or 'linear_decay' (the
+    weight falls linearly to zero at the last step). ``lr_schedule`` is
+    'constant' or 'linear_decay' (the learning rate falls linearly from ``lr``
+    to zero over the run). ``progress`` shows a tqdm progress bar. Returns the
+    trained ``Model`` and a per-step ``log`` of dicts (step, loss, reward,
+    yx_entropy, r_entropy, value_loss) for a sense of progress.
+    """
+
+    def entropy_at(it: int) -> float:
+        if entropy_schedule == "constant":
+            return entropy_weight
+        if entropy_schedule == "linear_decay":
+            return entropy_weight * (1 - it / max(steps - 1, 1))
+        raise ValueError(f"unknown entropy_schedule {entropy_schedule!r}")
+
+    rng = np.random.default_rng(seed)
+    key = jax.random.key(seed)
+    model = Model(width, depth, n_radius, key=jax.random.fold_in(key, 0))
+    rate = (
+        optax.linear_schedule(lr, 0.0, steps)
+        if lr_schedule == "linear_decay"
+        else lr
+    )
+    opt = optax.adamw(rate, b1=beta1, b2=beta2, weight_decay=wd)
+    opt_state = opt.init(model)
+    step = jax.jit(
+        jax.value_and_grad(reinforce_step, argnums=0, has_aux=True),
+        static_argnames=("n_shots",),
+    )
+    log = []
+    for it in tqdm(range(steps), disable=not progress):
+        idx = rng.integers(len(patches), size=batch)
+        targets = jnp.asarray((patches[idx] > 127).astype(np.float32))
+        key, subkey = jax.random.split(key)
+        (loss, (reward, yx_ent, r_ent, _, _, value_loss)), grads = step(
+            model,
+            targets,
+            subkey,
+            n_shots=n_shots,
+            discount=discount,
+            entropy_weight=entropy_at(it),
+        )
+        updates, opt_state = opt.update(grads, opt_state, model)
+        model = eqx.apply_updates(model, updates)
+        log.append(
+            {
+                "step": it,
+                "loss": float(loss),
+                "reward": float(reward.mean()),
+                "yx_entropy": float(yx_ent.mean()),
+                "r_entropy": float(r_ent.mean()),
+                "value_loss": float(value_loss),
+            }
+        )
+    return model, log
+
+
+# ----------------------------------------------------------------------------
+# Greedy (argmax) inference.
+
+
+def greedy_shot(model: Model, state: Array) -> Array:
+    """Best (r, y, x) shot for a (H, W) ``state``."""
+    h = model.embed(state)
+    y, x = jnp.divmod(jnp.argmax(model.yx_logits(h)), state.shape[-1])
+    r = jnp.argmax(model.r_logits(h, y, x))
+    return jnp.stack([r, y, x])
+
+
+def greedy_rollout(model: Model, targets: Array, n_shots: int) -> tuple[Array, Array]:
+    """Greedy (argmax) rollout of ``n_shots`` shots per item.
+
+    Returns (states, shots): ``states`` is (B, n_shots, H, W), the painted
+    state after each shot; ``shots`` is (B, n_shots, 3) in cannon (r, y, x)
+    order.
+    """
+
+    def _step(state: Array, _) -> tuple:
+        shot = jax.vmap(greedy_shot, in_axes=(None, 0))(model, state)
+        state_next = advance_state(state, shot)
+        return state_next, (state_next, shot)
+
+    state = init_state(targets)
+    _, (states, shots) = jax.lax.scan(_step, state, xs=None, length=n_shots)
+    return states.transpose(1, 0, 2, 3), shots.transpose(1, 0, 2)
+
+
+def solve(model: Model, target: Array, n_shots: int) -> Array:
+    """Greedy-argmax ``n_shots``-shot painting of a single (H, W) ``target``.
+
+    Returns (n_shots, 3) integer shots in cannon (r, y, x) order, ready for
+    ``render``, ``refine`` or ``quantise``.
+    """
+    _, shots = greedy_rollout(model, target[None], n_shots)
+    return shots[0]
