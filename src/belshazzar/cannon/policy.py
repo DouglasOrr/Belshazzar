@@ -1,5 +1,6 @@
 """Train a policy to place disks of paint to reproduce a raster target."""
 
+import inspect
 from typing import Literal
 
 import equinox as eqx
@@ -213,15 +214,14 @@ def reinforce_step(
 # Training loop
 
 
-def train(
+def train_model(
+    model: Model,
     patches: np.ndarray,
-    n_shots: int,
     *,
+    n_shots: int,
+    key: Array,
     steps: int = 2**9,
     lr: float = 2**-9,
-    width: int = 64,
-    depth: int = 8,
-    n_radius: int = 32,
     batch: int = 16,
     discount: float = 1.0,
     entropy_weight: float = 2**-6,
@@ -230,10 +230,9 @@ def train(
     beta2: float = 0.9,
     wd: float = 0.0,
     lr_schedule: Literal["constant", "linear_decay"] = "linear_decay",
-    seed: int = 0,
     progress: bool = True,
 ) -> tuple[Model, list[dict]]:
-    """Train a policy over ``steps`` minibatch updates sampled from ``patches``.
+    """Train ``model`` over ``steps`` minibatch updates sampled from ``patches``.
 
     ``patches`` is a host (N, H, W) array of 0-255 intensity tiles (e.g.
     ``B.data.load_font("...")["patches"]``); each batch is a random draw with
@@ -242,9 +241,8 @@ def train(
     ``entropy_schedule`` is 'constant' (fixed weight) or 'linear_decay' (the
     weight falls linearly to zero at the last step). ``lr_schedule`` is
     'constant' or 'linear_decay' (the learning rate falls linearly from ``lr``
-    to zero over the run). The model conditions on the shots-remaining count
-    (applied after the trunk). ``progress`` shows a tqdm progress bar. Returns
-    the trained ``Model`` and a per-step ``log`` of dicts (step, loss, reward,
+    to zero over the run). ``progress`` shows a tqdm progress bar. Returns the
+    trained ``Model`` and a per-step ``log`` of dicts (step, loss, reward,
     yx_entropy, r_entropy, value_loss) for a sense of progress.
     """
 
@@ -255,9 +253,6 @@ def train(
             return entropy_weight * (1 - it / max(steps - 1, 1))
         raise ValueError(f"unknown entropy_schedule {entropy_schedule!r}")
 
-    rng = np.random.default_rng(seed)
-    key = jax.random.key(seed)
-    model = Model(width, depth, n_radius, n_shots, key=jax.random.fold_in(key, 0))
     rate = (
         optax.linear_schedule(lr, 0.0, steps) if lr_schedule == "linear_decay" else lr
     )
@@ -269,7 +264,8 @@ def train(
     )
     log = []
     for it in tqdm(range(steps), disable=not progress):
-        idx = rng.integers(len(patches), size=batch)
+        key, idx_key = jax.random.split(key)
+        idx = jax.random.randint(idx_key, (batch,), 0, len(patches))
         targets = jnp.asarray((patches[idx] > 127).astype(np.float32))
         key, subkey = jax.random.split(key)
         (loss, (reward, yx_ent, r_ent, _, _, value_loss)), grads = step(
@@ -293,6 +289,37 @@ def train(
             }
         )
     return model, log
+
+
+def train(
+    patches: np.ndarray,
+    n_shots: int,
+    seed: int = 0,
+    **kwargs,
+) -> tuple[Model, list[dict]]:
+    """Build and train a policy in one call from a ``seed``.
+
+    ``kwargs`` are split between the ``Model`` constructor (width, depth,
+    n_radius) and ``train_model`` (steps, lr, batch, ...); ``n_shots`` is
+    shared and required. The seed is folded (non-zero salts) into separate
+    model-init and training streams.
+    """
+    model_params = set(inspect.signature(Model.__init__).parameters) - {"self", "key"}
+    train_params = set(inspect.signature(train_model).parameters) - {"model", "patches"}
+    unknown = set(kwargs) - model_params - train_params
+    if unknown:
+        raise TypeError(f"unexpected arguments to train: {sorted(unknown)}")
+    model_kw = {k: v for k, v in kwargs.items() if k in model_params}
+    train_kw = {k: v for k, v in kwargs.items() if k in train_params}
+    key = jax.random.key(seed)
+    model = Model(n_shots=n_shots, key=jax.random.fold_in(key, 0x51ED), **model_kw)
+    return train_model(
+        model,
+        patches,
+        n_shots=n_shots,
+        key=jax.random.fold_in(key, 0x71A1),
+        **train_kw,
+    )
 
 
 # ----------------------------------------------------------------------------
