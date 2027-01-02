@@ -16,12 +16,15 @@ def greedy(
     n_shots: int,
     beta: float = 1.0,
     radii: Sequence[int] = tuple(range(33)),
+    pad_shots: bool = False,
 ) -> np.ndarray:
     """Greedily place disks minimising a beta-weighted pixel loss.
 
     Each step picks the ball with the best loss reduction: +1 for newly
-    covered ink, ``-beta`` for newly covered background. Returns an ordered
-    ``(N, 3)`` array of ``(radius, row, col)`` shots.
+    covered ink, ``-beta`` for newly covered background. If ``pad_shots`` and
+    the budget is unused, fill the remainder with radius-0 dots that don't
+    improve the loss, but maybe useful in further optimisation.
+    Returns an ordered ``(N, 3)`` array of ``(radius, row, col)`` shots.
     """
     t = (target > 0.5).astype(np.float32)
     n = t.shape[0]
@@ -62,6 +65,20 @@ def greedy(
         mx0, mx1 = x0 - cx + r, x1 - cx + r
         C[y0:y1, x0:x1] = np.maximum(C[y0:y1, x0:x1], m[my0:my1, mx0:mx1])
         shots.append((r, cy, cx))
+
+    if pad_shots and len(shots) < n_shots:
+        ink = t > 0.5
+        ys, xs = np.nonzero(ink)
+        cy, cx = (ys.mean() if ys.size else 0.0, xs.mean() if xs.size else 0.0)
+        while len(shots) < n_shots:
+            uncovered = (~(C > 0.5)) & ink
+            if not uncovered.any():
+                break
+            uy, ux = np.nonzero(uncovered)
+            j = int(np.argmax(np.hypot(uy - cy, ux - cx)))
+            y, x = int(uy[j]), int(ux[j])
+            shots.append((0, y, x))
+            C[y, x] = 1.0
     return np.asarray(shots, dtype=np.float32)
 
 
