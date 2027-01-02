@@ -67,11 +67,52 @@ class ResBlock(eqx.Module):
 
 def _zero_init(mod: eqx.Module) -> eqx.Module:
     """Zero the array leaves (weight; bias if present) of a Linear/Embedding."""
+
     def where(m: eqx.Module) -> tuple:
         bias = getattr(m, "bias", None)
         return (m.weight,) if bias is None else (m.weight, bias)
 
     return eqx.tree_at(where, mod, tuple(jnp.zeros_like(x) for x in where(mod)))
+
+
+def _gather_patch(h: Array, y: Array, x: Array, k: int) -> Array:
+    """Flatten a dense k x k feature patch around (y, x)."""
+    half = k // 2
+    hp = jnp.pad(h, ((0, 0), (half, half), (half, half)))
+    return jax.lax.dynamic_slice(hp, (0, y, x), (h.shape[0], k, k)).reshape(-1)
+
+
+class MLP(eqx.Module):
+    """Two-layer head: a pointwise hidden projection then a zero-init output."""
+
+    hidden: eqx.nn.Linear
+    out: eqx.nn.Linear
+
+    def __init__(
+        self,
+        in_features: int,
+        out_features: int,
+        width: int,
+        *,
+        key: Array,
+        out_bias: bool,
+    ):
+        k1, k2 = jax.random.split(key)
+        self.hidden = eqx.nn.Linear(in_features, width, use_bias=False, key=k1)
+        self.out = _zero_init(
+            eqx.nn.Linear(width, out_features, use_bias=out_bias, key=k2)
+        )
+
+    def __call__(self, x: Array) -> Array:
+        return self.out(jax.nn.relu(self.hidden(x)))
+
+    @property
+    def in_features(self) -> int:
+        return self.hidden.in_features
+
+    @property
+    def out_features(self) -> int:
+        return self.out.out_features
 
 
 class Model(eqx.Module):
@@ -84,20 +125,32 @@ class Model(eqx.Module):
     input_conv: eqx.nn.Conv2d
     trunk: tuple[ResBlock, ...]
     film: eqx.nn.Embedding
-    head_yx: eqx.nn.Linear
-    head_r: eqx.nn.Linear
-    head_value: eqx.nn.Linear
+    head_yx: MLP
+    head_r: MLP
+    head_value: MLP
+    patch_k: int = eqx.field(static=True)
 
     def __init__(
-        self, width: int, depth: int, n_radius: int, n_shots: int, *, key: Array
+        self,
+        *,
+        n_radius: int,
+        n_shots: int,
+        key: Array,
+        width: int = 64,
+        depth: int = 8,
+        patch_k: int = 5,
     ):
-        k_in, *k_trunk, k_yx, k_rad, k_val, k_film = jax.random.split(key, depth + 4)
+        ks = jax.random.split(key, depth + 5)
+        k_in, k_yx, k_rad, k_val, k_film, *k_trunk = ks
         self.input_conv = eqx.nn.Conv2d(1, width, 3, padding=1, key=k_in)
         self.trunk = tuple(ResBlock(width, key=k) for k in k_trunk)
         self.film = _zero_init(eqx.nn.Embedding(n_shots + 1, 2 * width, key=k_film))
-        self.head_yx = _zero_init(eqx.nn.Linear(width, 1, use_bias=False, key=k_yx))
-        self.head_r = _zero_init(eqx.nn.Linear(width, n_radius, key=k_rad))
-        self.head_value = _zero_init(eqx.nn.Linear(width, 1, key=k_val))
+        self.head_yx = MLP(width, 1, width, key=k_yx, out_bias=False)
+        self.head_r = MLP(
+            width * patch_k * patch_k, n_radius, width, key=k_rad, out_bias=True
+        )
+        self.head_value = MLP(width, 1, width, key=k_val, out_bias=True)
+        self.patch_k = patch_k
 
     def embed(self, state: Array, remaining: Array) -> Array:
         """Features for a (H, W) ``state`` given ``remaining`` shots left.
@@ -117,7 +170,7 @@ class Model(eqx.Module):
 
     def r_logits(self, h: Array, y: Array, x: Array) -> Array:
         """features (C, H, W), y (), x () -> logits (n_radius,)"""
-        return self.head_r(h[:, y, x])
+        return self.head_r(_gather_patch(h, y, x, self.patch_k))
 
     def value(self, h: Array) -> Array:
         """features (C, H, W) -> value ()"""

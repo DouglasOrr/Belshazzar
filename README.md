@@ -51,13 +51,13 @@ On the host, build the wheel and export cuda dependency pins from the lock.
 
 ```sh
 uv build
-uv export --locked --no-emit-project --no-dev --extra cuda -o <experiment>/requirements.txt
+uv export --locked --no-emit-project --no-dev --extra cuda -o dist/requirements.txt
 ```
 
-Copy `{requirements.txt, belshazzar-<tag>.whl, run.py}` (and any other experiment-specific files) to the instance, then run with the pinned versions:
+Copy `{requirements.txt, belshazzar-<tag>.whl, <runscript>.py}` (and any other experiment-specific files) to the instance, then run with the pinned versions:
 
 ```sh
-uv run --no-project --with-requirements requirements.txt --with './belshazzar-<tag>.whl[cuda]' python run.py
+uv run --no-project --with-requirements requirements.txt --with './belshazzar-<tag>.whl[cuda]' python <runscript>.py
 ```
 
 Refresh requirements.txt if the lock file is updated. Refresh the whl if `src/` is updated. Long/background experiments should be run under `tmux`.
