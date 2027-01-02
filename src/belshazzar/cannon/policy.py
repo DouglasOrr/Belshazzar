@@ -1,6 +1,10 @@
 """Train a policy to place disks of paint to reproduce a raster target."""
 
 import inspect
+import json
+import time
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Literal
 
 import equinox as eqx
@@ -122,6 +126,8 @@ class Model(eqx.Module):
     at the sampled position, and a scalar value baseline.
     """
 
+    VERSION = "core-000"
+
     input_conv: eqx.nn.Conv2d
     trunk: tuple[ResBlock, ...]
     film: eqx.nn.Embedding
@@ -129,6 +135,7 @@ class Model(eqx.Module):
     head_r: MLP
     head_value: MLP
     patch_k: int = eqx.field(static=True)
+    config: dict = eqx.field(static=True)
 
     def __init__(
         self,
@@ -151,6 +158,17 @@ class Model(eqx.Module):
         )
         self.head_value = MLP(width, 1, width, key=k_val, out_bias=True)
         self.patch_k = patch_k
+        self.config = {
+            "version": type(self).VERSION,
+            "class": type(self).__name__,
+            "ctor": {
+                "n_radius": n_radius,
+                "n_shots": n_shots,
+                "width": width,
+                "depth": depth,
+                "patch_k": patch_k,
+            },
+        }
 
     def embed(self, state: Array, remaining: Array) -> Array:
         """Features for a (H, W) ``state`` given ``remaining`` shots left.
@@ -284,7 +302,7 @@ def train_model(
     wd: float = 0.0,
     lr_schedule: Literal["constant", "linear_decay"] = "linear_decay",
     progress: bool = True,
-) -> tuple[Model, list[dict]]:
+) -> Iterator[tuple[Model, dict]]:
     """Train ``model`` over ``steps`` minibatch updates sampled from ``patches``.
 
     ``patches`` is a host (N, H, W) array of 0-255 intensity tiles (e.g.
@@ -294,9 +312,11 @@ def train_model(
     ``entropy_schedule`` is 'constant' (fixed weight) or 'linear_decay' (the
     weight falls linearly to zero at the last step). ``lr_schedule`` is
     'constant' or 'linear_decay' (the learning rate falls linearly from ``lr``
-    to zero over the run). ``progress`` shows a tqdm progress bar. Returns the
-    trained ``Model`` and a per-step ``log`` of dicts (step, loss, reward,
-    yx_entropy, r_entropy, value_loss) for a sense of progress.
+    to zero over the run). ``progress`` shows a tqdm progress bar. Is a
+    generator yielding ``(model, row)`` per step, where ``model`` is the trained
+    weights after that step and ``row`` is a log dict (step, loss, reward,
+    yx_entropy, r_entropy, value_loss, value, final_mismatch, elapsed). ``elapsed``
+    is seconds since the first step.
     """
 
     def entropy_at(it: int) -> float:
@@ -315,13 +335,13 @@ def train_model(
         jax.value_and_grad(reinforce_step, argnums=0, has_aux=True),
         static_argnames=("n_shots",),
     )
-    log = []
+    start = time.perf_counter()
     for it in tqdm(range(steps), disable=not progress):
         key, idx_key = jax.random.split(key)
         idx = jax.random.randint(idx_key, (batch,), 0, len(patches))
         targets = jnp.asarray((patches[idx] > 127).astype(np.float32))
         key, subkey = jax.random.split(key)
-        (loss, (reward, yx_ent, r_ent, _, _, value_loss)), grads = step(
+        (loss, (reward, yx_ent, r_ent, _, value, value_loss)), grads = step(
             model,
             targets,
             subkey,
@@ -331,17 +351,20 @@ def train_model(
         )
         updates, opt_state = opt.update(grads, opt_state, model)
         model = eqx.apply_updates(model, updates)
-        log.append(
-            {
-                "step": it,
-                "loss": float(loss),
-                "reward": float(reward.mean()),
-                "yx_entropy": float(yx_ent.mean()),
-                "r_entropy": float(r_ent.mean()),
-                "value_loss": float(value_loss),
-            }
-        )
-    return model, log
+        init_mismatch = jnp.mean(targets, axis=(-2, -1))  # all-blank init state
+        final_mismatch = init_mismatch - jnp.sum(reward, axis=-1)
+        row = {
+            "step": it,
+            "loss": float(loss),
+            "reward": float(reward.mean()),
+            "yx_entropy": float(yx_ent.mean()),
+            "r_entropy": float(r_ent.mean()),
+            "value": float(value.mean()),
+            "value_loss": float(value_loss),
+            "final_mismatch": float(final_mismatch.mean()),
+            "elapsed": float(time.perf_counter() - start),
+        }
+        yield model, row
 
 
 def train(
@@ -366,13 +389,54 @@ def train(
     train_kw = {k: v for k, v in kwargs.items() if k in train_params}
     key = jax.random.key(seed)
     model = Model(n_shots=n_shots, key=jax.random.fold_in(key, 0x51ED), **model_kw)
-    return train_model(
+    log = []
+    for trained, row in train_model(
         model,
         patches,
         n_shots=n_shots,
         key=jax.random.fold_in(key, 0x71A1),
         **train_kw,
-    )
+    ):
+        model = trained
+        log.append(row)
+    return model, log
+
+
+# ----------------------------------------------------------------------------
+# Checkpointing: single self-describing file = JSON header + eqx leaf stream.
+
+
+def save_checkpoint(path: Path, model: Model) -> None:
+    """Write ``model`` to ``path`` as a JSON header line plus its eqx leaf stream.
+
+    The header is ``model.config`` (version tag, class name, ctor args), so the
+    file alone is enough to rebuild the module with ``load_checkpoint``.
+    """
+    with open(path, "wb") as f:
+        f.write(json.dumps(model.config, sort_keys=True).encode() + b"\n")
+        eqx.tree_serialise_leaves(f, model)
+
+
+def load_checkpoint(path: Path, cls: type[Model] = Model) -> Model:
+    """Load a checkpoint written by ``save_checkpoint``, verifying version + class.
+
+    ``cls`` must produce a module whose static fields (architecture choices)
+    match the checkpoint; the ctor args come from the header. Raises on a
+    ``VERSION`` or class-name mismatch.
+    """
+    with open(path, "rb") as f:
+        config = json.loads(f.readline())
+        if config["version"] != cls.VERSION:
+            raise ValueError(
+                f"checkpoint version {config['version']!r} != {cls.VERSION!r}"
+            )
+        if config["class"] != cls.__name__:
+            raise ValueError(
+                f"checkpoint class {config['class']!r} != {cls.__name__!r}"
+            )
+        like = cls(**config["ctor"], key=jax.random.key(0))
+        model = eqx.tree_deserialise_leaves(f, like)
+    return model
 
 
 # ----------------------------------------------------------------------------

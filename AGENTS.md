@@ -17,4 +17,4 @@ Preferences:
 - Avoid default args most of the time, I prefer being explicit.
 - Avoid creating large numbers of files - I prefer fewer decent-sized components with tight interfaces between them.
 - Avoid creating CLI args for running experiments - prefer hardcoded scripts.
-- Files should end with a trailing newline.
+- Files should end with a trailing newline; notebook cells should not.
