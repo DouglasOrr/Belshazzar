@@ -9,6 +9,8 @@ run on the GPU box and logged as one JSON line; results are under `out/`
 Eval metric: whole-font greedy-rollout final mismatch % (94 glyphs, `n_shots`
 shots) plus the average training reward over the last 16 steps (`reward16`).
 
+At: `32ffa105efdac75dfcbacb4a3b6c80cb58e14ddb`
+
 ## Baseline (from dev.ipynb)
 
 ```python
@@ -34,18 +36,18 @@ B.cannon.policy.train(patches, n_shots=8, n_radius=8, steps=2**8, lr=2**-9,
 
 ## Sweep 2 — fixed n_shots=16, n_radius=8 (problem params); steps / batch / lr schedule / arch
 
-| tag               | mismatch% | reward16 | sec  | change                      |
-| ----------------- | --------- | -------- | ---- | --------------------------- |
-| steps_hi          | **5.42**  | 0.0046   | 59.2 | steps=512                   |
-| lr_decay          | **5.59**  | 0.0036   | 31.5 | lr_schedule=linear_decay    |
-| steps_hi_entconst | 6.07      | -0.0018  | 59.0 | steps=512, entropy=constant |
-| batch_hi          | 6.09      | 0.0040   | 50.0 | batch=32                    |
-| depthlo_widthhi   | 6.22      | 0.0040   | 25.0 | depth=4, width=96           |
-| ent_const         | 6.27      | -0.0013  | 30.6 | entropy_schedule=constant   |
-| batch_lo          | 6.41      | 0.0035   | 23.1 | batch=8                     |
-| base              | 6.45      | 0.0037   | 33.7 | —                           |
+| tag               | mismatch% | reward16 | sec  | change                               |
+| ----------------- | --------- | -------- | ---- | ------------------------------------ |
+| steps_hi          | **5.42**  | 0.0046   | 59.2 | steps=512                            |
+| lr_decay          | **5.59**  | 0.0036   | 31.5 | lr_schedule=linear_decay             |
+| steps_hi_entconst | 6.07      | -0.0018  | 59.0 | steps=512, entropy=constant          |
+| batch_hi          | 6.09      | 0.0040   | 50.0 | batch=32                             |
+| depthlo_widthhi   | 6.22      | 0.0040   | 25.0 | depth=4, width=96                    |
+| ent_const         | 6.27      | -0.0013  | 30.6 | entropy_schedule=constant            |
+| batch_lo          | 6.41      | 0.0035   | 23.1 | batch=8                              |
+| base              | 6.45      | 0.0037   | 33.7 | —                                    |
 | lr_decay_lrhi     | 6.59      | 0.0028   | 31.5 | lr_schedule=linear_decay, lr=2\*\*-8 |
-| steps_lo          | 7.70      | 0.0032   | 15.6 | steps=128                   |
+| steps_lo          | 7.70      | 0.0032   | 15.6 | steps=128                            |
 
 ## Sweep 3 — steps_hi + linear LR decay, LR sweep
 

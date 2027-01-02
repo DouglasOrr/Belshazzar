@@ -198,11 +198,7 @@ def reinforce_step(
     entropy_term = jnp.mean(yx_ent) / jnp.log(h * w) + jnp.mean(r_ent) / jnp.log(
         n_radius
     )
-    loss = (
-        -jnp.mean(adv * logp)
-        + value_loss
-        - entropy_weight * entropy_term
-    )
+    loss = -jnp.mean(adv * logp) + value_loss - entropy_weight * entropy_term
     return loss, (reward, yx_ent, r_ent, logp, value, value_loss)
 
 
@@ -214,19 +210,19 @@ def train(
     patches: np.ndarray,
     n_shots: int,
     *,
-    steps: int,
-    lr: float,
+    steps: int = 2**9,
+    lr: float = 2**-9,
     width: int = 64,
-    depth: int = 16,
+    depth: int = 8,
     n_radius: int = 32,
     batch: int = 16,
     discount: float = 1.0,
-    entropy_weight: float = 0.0,
-    entropy_schedule: Literal["constant", "linear_decay"] = "constant",
+    entropy_weight: float = 2**-6,
+    entropy_schedule: Literal["constant", "linear_decay"] = "linear_decay",
     beta1: float = 0.8,
     beta2: float = 0.9,
     wd: float = 0.0,
-    lr_schedule: Literal["constant", "linear_decay"] = "constant",
+    lr_schedule: Literal["constant", "linear_decay"] = "linear_decay",
     seed: int = 0,
     progress: bool = True,
 ) -> tuple[Model, list[dict]]:
@@ -255,9 +251,7 @@ def train(
     key = jax.random.key(seed)
     model = Model(width, depth, n_radius, key=jax.random.fold_in(key, 0))
     rate = (
-        optax.linear_schedule(lr, 0.0, steps)
-        if lr_schedule == "linear_decay"
-        else lr
+        optax.linear_schedule(lr, 0.0, steps) if lr_schedule == "linear_decay" else lr
     )
     opt = optax.adamw(rate, b1=beta1, b2=beta2, weight_decay=wd)
     opt_state = opt.init(model)
